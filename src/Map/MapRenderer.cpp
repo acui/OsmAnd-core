@@ -2330,6 +2330,24 @@ bool OsmAnd::MapRenderer::setFieldOfView(const float fieldOfView, bool forcedUpd
     return true;
 }
 
+bool OsmAnd::MapRenderer::setOrthographicProjection(const bool enabled, bool forcedUpdate /*= false*/)
+{
+    QMutexLocker scopedLocker(&_requestedStateMutex);
+
+    bool update = forcedUpdate || (_requestedState.orthographicProjection != enabled);
+    if (!update)
+        return false;
+
+    _requestedState.orthographicProjection = enabled;
+    _requestedState.isChanged = true;
+
+    setMapTarget(_requestedState, forcedUpdate);
+
+    notifyRequestedStateWasUpdated(MapRendererStateChange::OrthographicProjection);
+
+    return true;
+}
+
 bool OsmAnd::MapRenderer::setVisibleDistance(const float visibleDistance, bool forcedUpdate /*= false*/)
 {
     QMutexLocker scopedLocker(&_requestedStateMutex);

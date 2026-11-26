@@ -7,6 +7,7 @@ OsmAnd::MapRendererState::MapRendererState()
     , flatEarth(true)
     , castSunShadows(false)
     , fieldOfView(16.5f)
+    , orthographicProjection(false)
     , visibleDistance(3500.0f)
     , detailedDistance(0.5f)
     , skyColor(ColorRGB(255, 255, 255))
@@ -60,6 +61,7 @@ OsmAnd::MapState OsmAnd::MapRendererState::getMapState() const
     mapState.flatEarth = flatEarth;
     mapState.castSunShadows = castSunShadows;
     mapState.fieldOfView = fieldOfView;
+    mapState.orthographicProjection = orthographicProjection;
     mapState.visibleDistance = visibleDistance;
     mapState.detailedDistance = detailedDistance;
     mapState.skyColor = skyColor;
@@ -104,6 +106,7 @@ OsmAnd::MapState OsmAnd::MapRendererState::getMapState() const
 
 OsmAnd::MapState::MapState()
     : fieldOfView(16.5f)
+    , orthographicProjection(false)
     , visibleDistance(3500.0f)
     , detailedDistance(0.5f)
     , skyColor(ColorRGB(255, 255, 255))

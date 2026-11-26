@@ -50,6 +50,7 @@ namespace OsmAnd
         FlatEarth,
         Shadows,
         FieldOfView,
+        OrthographicProjection,
         VisibleDistance,
         DetailedDistance,
         SkyColor,
@@ -88,6 +89,7 @@ namespace OsmAnd
         bool flatEarth;
         bool castSunShadows;
         float fieldOfView;
+        bool orthographicProjection;
         float visibleDistance;
         float detailedDistance;
         FColorRGB skyColor;
@@ -160,6 +162,7 @@ namespace OsmAnd
         bool flatEarth;
         bool castSunShadows;
         float fieldOfView;
+        bool orthographicProjection;
         float visibleDistance;
         float detailedDistance;
         FColorRGB skyColor;

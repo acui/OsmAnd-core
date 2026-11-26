@@ -488,7 +488,14 @@ bool OsmAnd::AtlasMapRenderer_OpenGL::updateInternalState(
         TileSize3D / 2.0f,
         internalState->referenceTileSizeOnScreenInPixels / 2.0f,
         internalState->tileOnScreenScaleFactor);
-    const auto elevationAngleInRadians = qDegreesToRadians(static_cast<double>(state.elevationAngle));
+    // Orthographic top-down mode (flat earth only): the camera looks
+    // straight down regardless of the elevation angle — an oblique ortho
+    // view displaces elevated features horizontally, which would break the
+    // planar georeferencing of printed maps. The projection matrix is
+    // switched in the "Recalculate projection" step below.
+    const auto orthoTopDown = state.orthographicProjection && state.flatEarth;
+    const auto effectiveElevationAngle = orthoTopDown ? 90.0f : state.elevationAngle;
+    const auto elevationAngleInRadians = qDegreesToRadians(static_cast<double>(effectiveElevationAngle));
     const auto elevationSine = qSin(elevationAngleInRadians);
     const auto elevationCosine = qCos(elevationAngleInRadians);
     internalState->scaleToRetainProjectedSize = 1.0f / internalState->tileOnScreenScaleFactor;
@@ -497,13 +504,13 @@ bool OsmAnd::AtlasMapRenderer_OpenGL::updateInternalState(
 
     // Setup camera
     internalState->mDistance = glm::translate(glm::vec3(0.0f, 0.0f, -internalState->distanceFromCameraToTarget));
-    internalState->mElevation = glm::rotate(glm::radians(state.elevationAngle), glm::vec3(1.0f, 0.0f, 0.0f));
+    internalState->mElevation = glm::rotate(glm::radians(effectiveElevationAngle), glm::vec3(1.0f, 0.0f, 0.0f));
     internalState->mAzimuth = glm::rotate(glm::radians(state.azimuth), glm::vec3(0.0f, 1.0f, 0.0f));
     internalState->mCameraView = internalState->mDistance * internalState->mElevation * internalState->mAzimuth;
 
     // Get inverse camera
     internalState->mDistanceInv = glm::translate(glm::vec3(0.0f, 0.0f, internalState->distanceFromCameraToTarget));
-    internalState->mElevationInv = glm::rotate(glm::radians(-state.elevationAngle), glm::vec3(1.0f, 0.0f, 0.0f));
+    internalState->mElevationInv = glm::rotate(glm::radians(-effectiveElevationAngle), glm::vec3(1.0f, 0.0f, 0.0f));
     internalState->mAzimuthInv = glm::rotate(glm::radians(-state.azimuth), glm::vec3(0.0f, 1.0f, 0.0f));
     internalState->mCameraViewInv =
         internalState->mAzimuthInv * internalState->mElevationInv * internalState->mDistanceInv;
@@ -684,10 +691,29 @@ bool OsmAnd::AtlasMapRenderer_OpenGL::updateInternalState(
     }
 
     // Recalculate perspective projection
-    internalState->mPerspectiveProjection = glm::frustum(
-        -internalState->projectionPlaneHalfWidth, internalState->projectionPlaneHalfWidth,
-        -internalState->projectionPlaneHalfHeight, internalState->projectionPlaneHalfHeight,
-        _zNear, internalState->zFar);
+    if (orthoTopDown)
+    {
+        // Replace the frustum with an ortho box whose footprint at the
+        // target plane equals the perspective one (half extent =
+        // distance × tan(fov)), so tile screen size, visual zoom and the
+        // ground coverage keep their exact meaning. The camera keeps the
+        // perspective distance (only depth clipping depends on it); the
+        // elevation-aware zFar covers terrain rising toward the camera,
+        // and the linear ortho depth distribution improves precision.
+        const auto orthoHalfHeight = internalState->distanceFromCameraToTarget * static_cast<float>(fovTangent);
+        const auto orthoHalfWidth = orthoHalfHeight * internalState->aspectRatio;
+        internalState->mPerspectiveProjection = glm::ortho(
+            -orthoHalfWidth, orthoHalfWidth,
+            -orthoHalfHeight, orthoHalfHeight,
+            0.1f, internalState->zFar);
+    }
+    else
+    {
+        internalState->mPerspectiveProjection = glm::frustum(
+            -internalState->projectionPlaneHalfWidth, internalState->projectionPlaneHalfWidth,
+            -internalState->projectionPlaneHalfHeight, internalState->projectionPlaneHalfHeight,
+            _zNear, internalState->zFar);
+    }
     internalState->mPerspectiveProjectionInv = glm::inverse(internalState->mPerspectiveProjection);
 
     // Calculate orthographic projection
@@ -810,17 +836,31 @@ void OsmAnd::AtlasMapRenderer_OpenGL::computeVisibleArea(InternalState* internal
 
     const auto globeRadius = internalState->globeRadius;
 
+    // Top-down orthographic (flat earth): the viewing volume is a box with
+    // parallel edges. Section it at the near depth and at the lower-detail
+    // depth — the box half extents are constant, unlike the perspective
+    // frustum where they scale with depth. The section depth must reach
+    // past the ground plane so the ground-intersection segments below hit.
+    const auto orthoTopDown = state.orthographicProjection && state.flatEarth;
+    const auto boxNearDepth = orthoTopDown ? 0.1f : _zNear;
+    const auto orthoHalfHeight = orthoTopDown
+        ? internalState->distanceFromCameraToTarget * static_cast<float>(qTan(internalState->fovInRadians))
+        : 0.0f;
+    const auto orthoHalfWidth = orthoTopDown ? orthoHalfHeight * internalState->aspectRatio : 0.0f;
+
     // 4 points of frustum near clipping box in camera coordinate space
-    const auto planeHalfWidth = internalState->projectionPlaneHalfWidth;
-    const auto planeHalfHeight = internalState->projectionPlaneHalfHeight;
-    const glm::vec4 nTL_c(-planeHalfWidth, +planeHalfHeight, -_zNear, 1.0f);
-    const glm::vec4 nTR_c(+planeHalfWidth, +planeHalfHeight, -_zNear, 1.0f);
-    const glm::vec4 nBL_c(-planeHalfWidth, -planeHalfHeight, -_zNear, 1.0f);
-    const glm::vec4 nBR_c(+planeHalfWidth, -planeHalfHeight, -_zNear, 1.0f);
+    const auto planeHalfWidth = orthoTopDown ? orthoHalfWidth : internalState->projectionPlaneHalfWidth;
+    const auto planeHalfHeight = orthoTopDown ? orthoHalfHeight : internalState->projectionPlaneHalfHeight;
+    const glm::vec4 nTL_c(-planeHalfWidth, +planeHalfHeight, -boxNearDepth, 1.0f);
+    const glm::vec4 nTR_c(+planeHalfWidth, +planeHalfHeight, -boxNearDepth, 1.0f);
+    const glm::vec4 nBL_c(-planeHalfWidth, -planeHalfHeight, -boxNearDepth, 1.0f);
+    const glm::vec4 nBR_c(+planeHalfWidth, -planeHalfHeight, -boxNearDepth, 1.0f);
 
     // 4 points of frustum lower detail plane in camera coordinate space
-    const auto zMid = lowerDetail;
-    const auto zMidK = zMid / _zNear;
+    const auto zMid = orthoTopDown
+        ? qMax(lowerDetail, internalState->distanceFromCameraToTarget + 1.0f)
+        : lowerDetail;
+    const auto zMidK = orthoTopDown ? 1.0f : zMid / _zNear;
     const glm::vec4 mTL_c(zMidK * nTL_c.x, zMidK * nTL_c.y, -zMid, 1.0f);
     const glm::vec4 mTR_c(zMidK * nTR_c.x, zMidK * nTR_c.y, -zMid, 1.0f);
     const glm::vec4 mBL_c(zMidK * nBL_c.x, zMidK * nBL_c.y, -zMid, 1.0f);
@@ -838,29 +878,83 @@ void OsmAnd::AtlasMapRenderer_OpenGL::computeVisibleArea(InternalState* internal
     const auto nBR_g = internalState->mCameraViewInv * nBR_c;
 
     // Get normals and distances to frustum edges
-    const auto rayTL = glm::dvec3(mTL_g.xyz() - eye_g);
-    const auto rayTR = glm::dvec3(mTR_g.xyz() - eye_g);
-    const auto rayBL = glm::dvec3(mBL_g.xyz() - eye_g);
-    const auto rayBR = glm::dvec3(mBR_g.xyz() - eye_g);
-    const auto topVisibleEdgeN = glm::normalize(glm::cross(rayTR, rayTL));
-    const auto leftVisibleEdgeN = glm::normalize(glm::cross(rayTL, rayBL));
-    const auto bottomVisibleEdgeN = glm::normalize(glm::cross(rayBL, rayBR));
-    const auto rightVisibleEdgeN = glm::normalize(glm::cross(rayBR, rayTR));
-    const auto frontVisibleEdgeN = glm::normalize(glm::cross(nBL_g.xyz() - nTL_g.xyz(), nTR_g.xyz() - nTL_g.xyz()));
-    const auto backVisibleEdgeN = glm::normalize(glm::cross(mBR_g.xyz() - mTR_g.xyz(), mTL_g.xyz() - mTR_g.xyz()));
-    internalState->topVisibleEdgeN = glm::vec3(topVisibleEdgeN);
-    internalState->leftVisibleEdgeN = glm::vec3(leftVisibleEdgeN);
-    internalState->bottomVisibleEdgeN = glm::vec3(bottomVisibleEdgeN);
-    internalState->rightVisibleEdgeN = glm::vec3(rightVisibleEdgeN);
-    internalState->frontVisibleEdgeN = frontVisibleEdgeN;
-    internalState->backVisibleEdgeN = backVisibleEdgeN;
-    internalState->frontVisibleEdgeP = nTL_g.xyz();
-    internalState->topVisibleEdgeD = glm::dot(internalState->topVisibleEdgeN, eye_g);
-    internalState->leftVisibleEdgeD = glm::dot(internalState->leftVisibleEdgeN, eye_g);
-    internalState->bottomVisibleEdgeD = glm::dot(internalState->bottomVisibleEdgeN, eye_g);
-    internalState->rightVisibleEdgeD = glm::dot(internalState->rightVisibleEdgeN, eye_g);
-    internalState->frontVisibleEdgeD = glm::dot(frontVisibleEdgeN, nTL_g.xyz());
-    internalState->backVisibleEdgeD = glm::dot(backVisibleEdgeN, mTR_g.xyz());
+    glm::dvec3 rayTL, rayTR, rayBL, rayBR;
+    glm::dvec3 topVisibleEdgeN, leftVisibleEdgeN, bottomVisibleEdgeN, rightVisibleEdgeN;
+    if (orthoTopDown)
+    {
+        // Parallel-edge box: the eye-point cross construction degenerates
+        // (all rays are parallel). The side planes of the box are vertical
+        // planes through the footprint sides; normals point outward from
+        // the volume, matching the perspective convention. The planes do
+        // NOT pass through the camera — the box-plane distances are kept
+        // here and reused for the globe-frame copies below.
+        const auto upW = glm::normalize(glm::dvec3(internalState->mCameraViewInv[1].xyz()));
+        const auto rightW = glm::normalize(glm::dvec3(internalState->mCameraViewInv[0].xyz()));
+        const auto backW = glm::normalize(glm::dvec3(internalState->mCameraViewInv[2].xyz()));
+        const auto fwdW = -backW;
+        topVisibleEdgeN = upW;
+        leftVisibleEdgeN = -rightW;
+        bottomVisibleEdgeN = -upW;
+        rightVisibleEdgeN = rightW;
+        internalState->topVisibleEdgeN = glm::vec3(upW);
+        internalState->bottomVisibleEdgeN = glm::vec3(-upW);
+        internalState->rightVisibleEdgeN = glm::vec3(rightW);
+        internalState->leftVisibleEdgeN = glm::vec3(-rightW);
+        internalState->backVisibleEdgeN = glm::vec3(backW);
+        internalState->frontVisibleEdgeN = glm::vec3(fwdW);
+        const auto center_g = internalState->mCameraViewInv * glm::vec4(
+            0.0f, 0.0f, -internalState->distanceFromCameraToTarget, 1.0f);
+        const auto nearCenter_g = internalState->mCameraViewInv * glm::vec4(0.0f, 0.0f, -boxNearDepth, 1.0f);
+        const auto farCenter_g = internalState->mCameraViewInv * glm::vec4(0.0f, 0.0f, -zMid, 1.0f);
+        internalState->topVisibleEdgeD = glm::dot(glm::dvec3(upW),
+            glm::dvec3(center_g.xyz() + glm::vec3(upW) * orthoHalfHeight));
+        internalState->bottomVisibleEdgeD = glm::dot(glm::dvec3(-upW),
+            glm::dvec3(center_g.xyz() - glm::vec3(upW) * orthoHalfHeight));
+        internalState->rightVisibleEdgeD = glm::dot(glm::dvec3(rightW),
+            glm::dvec3(center_g.xyz() + glm::vec3(rightW) * orthoHalfWidth));
+        internalState->leftVisibleEdgeD = glm::dot(glm::dvec3(-rightW),
+            glm::dvec3(center_g.xyz() - glm::vec3(rightW) * orthoHalfWidth));
+        internalState->frontVisibleEdgeD = glm::dot(glm::dvec3(fwdW), glm::dvec3(nearCenter_g));
+        internalState->backVisibleEdgeD = glm::dot(glm::dvec3(backW), glm::dvec3(farCenter_g));
+        internalState->frontVisibleEdgeP = nearCenter_g.xyz();
+        // Only the normalized direction is consumed downstream (symbol
+        // stages convert these to the globe frame; the tile loop uses the
+        // side planes above).
+        rayTL = fwdW;
+        rayTR = fwdW;
+        rayBL = fwdW;
+        rayBR = fwdW;
+    }
+    else
+    {
+        const auto rayTLp = glm::dvec3(mTL_g.xyz() - eye_g);
+        const auto rayTRp = glm::dvec3(mTR_g.xyz() - eye_g);
+        const auto rayBLp = glm::dvec3(mBL_g.xyz() - eye_g);
+        const auto rayBRp = glm::dvec3(mBR_g.xyz() - eye_g);
+        rayTL = rayTLp;
+        rayTR = rayTRp;
+        rayBL = rayBLp;
+        rayBR = rayBRp;
+        topVisibleEdgeN = glm::normalize(glm::cross(rayTR, rayTL));
+        leftVisibleEdgeN = glm::normalize(glm::cross(rayTL, rayBL));
+        bottomVisibleEdgeN = glm::normalize(glm::cross(rayBL, rayBR));
+        rightVisibleEdgeN = glm::normalize(glm::cross(rayBR, rayTR));
+        const auto frontVisibleEdgeN = glm::normalize(glm::cross(nBL_g.xyz() - nTL_g.xyz(), nTR_g.xyz() - nTL_g.xyz()));
+        const auto backVisibleEdgeN = glm::normalize(glm::cross(mBR_g.xyz() - mTR_g.xyz(), mTL_g.xyz() - mTR_g.xyz()));
+        internalState->topVisibleEdgeN = glm::vec3(topVisibleEdgeN);
+        internalState->leftVisibleEdgeN = glm::vec3(leftVisibleEdgeN);
+        internalState->bottomVisibleEdgeN = glm::vec3(bottomVisibleEdgeN);
+        internalState->rightVisibleEdgeN = glm::vec3(rightVisibleEdgeN);
+        internalState->frontVisibleEdgeN = frontVisibleEdgeN;
+        internalState->backVisibleEdgeN = backVisibleEdgeN;
+        internalState->frontVisibleEdgeP = nTL_g.xyz();
+        internalState->topVisibleEdgeD = glm::dot(internalState->topVisibleEdgeN, eye_g);
+        internalState->leftVisibleEdgeD = glm::dot(internalState->leftVisibleEdgeN, eye_g);
+        internalState->bottomVisibleEdgeD = glm::dot(internalState->bottomVisibleEdgeN, eye_g);
+        internalState->rightVisibleEdgeD = glm::dot(internalState->rightVisibleEdgeN, eye_g);
+        internalState->frontVisibleEdgeD = glm::dot(frontVisibleEdgeN, nTL_g.xyz());
+        internalState->backVisibleEdgeD = glm::dot(backVisibleEdgeN, mTR_g.xyz());
+    }
     internalState->extraElevation = 0.0f;
     internalState->maxElevation = 0.0f;
     internalState->minElevation = std::numeric_limits<float>::max();
@@ -947,9 +1041,15 @@ void OsmAnd::AtlasMapRenderer_OpenGL::computeVisibleArea(InternalState* internal
         // Get maximum height of terrain below camera
         const auto maxTerrainHeight =
             static_cast<float>(_maximumHeightFromSeaLevelInMeters / internalState->metersPerUnit);
-        
+
         // Get intersection points on elevated plane
-        if (internalState->distanceFromCameraToGround > maxTerrainHeight)
+        if (orthoTopDown)
+        {
+            // No parallax in top-down ortho: elevated terrain moves
+            // straight up, so the extra field equals the base footprint.
+            internalState->extraFrustum2D31 = frustum2D31 + state.target31;
+        }
+        else if (internalState->distanceFromCameraToGround > maxTerrainHeight)
         {
             const glm::vec3 planeE(0.0f, maxTerrainHeight, 0.0f);
             if (extraIntersectionsCounter == 2 && lineSegmentIntersectPlane(
@@ -965,7 +1065,7 @@ void OsmAnd::AtlasMapRenderer_OpenGL::computeVisibleArea(InternalState* internal
             extraIntersections[extraIntersectionsCounter++] = eye_g.xz();
         }
 
-        if (extraIntersectionsCounter == 4)
+        if (extraIntersectionsCounter == 4 && !orthoTopDown)
         {
             frustum2D.p0 = PointF(extraIntersections[0].x, extraIntersections[0].y);
             frustum2D.p1 = PointF(extraIntersections[1].x, extraIntersections[1].y);
@@ -1013,10 +1113,14 @@ void OsmAnd::AtlasMapRenderer_OpenGL::computeVisibleArea(InternalState* internal
     const auto rightN = internalState->mGlobeRotationPreciseInv * glm::dvec3(rightVisibleEdgeN);
     const auto botLeftN = glm::normalize(glm::cross(camBL, camDown));
     const auto botRightN = glm::normalize(glm::cross(camDown, camBR));
-    const auto topD = glm::dot(topN, camPos);
-    const auto leftD = glm::dot(leftN, camPos);
-    const auto bottomD = glm::dot(bottomN, camPos);
-    const auto rightD = glm::dot(rightN, camPos);
+    // Perspective edge planes pass through the camera, so their distances
+    // are taken against the camera position; the ortho box planes do not —
+    // their distances were computed against the box in world space, and
+    // dot products are rotation-invariant, so they carry over as-is.
+    const auto topD = orthoTopDown ? static_cast<double>(internalState->topVisibleEdgeD) : glm::dot(topN, camPos);
+    const auto leftD = orthoTopDown ? static_cast<double>(internalState->leftVisibleEdgeD) : glm::dot(leftN, camPos);
+    const auto bottomD = orthoTopDown ? static_cast<double>(internalState->bottomVisibleEdgeD) : glm::dot(bottomN, camPos);
+    const auto rightD = orthoTopDown ? static_cast<double>(internalState->rightVisibleEdgeD) : glm::dot(rightN, camPos);
     const auto botLeftD = glm::dot(botLeftN, camPos);
     const auto botRightD = glm::dot(botRightN, camPos);
     bool withNorthPole = false;
@@ -2980,6 +3084,26 @@ double OsmAnd::AtlasMapRenderer_OpenGL::getDistanceFactor(const MapRendererState
     const auto viewportHeight = state.viewport.height();
     if (viewportWidth == 0 || viewportHeight == 0)
         return 1.0;
+    if (state.orthographicProjection && state.flatEarth)
+    {
+        // Top-down ortho: parallel rays, no parallax — the fixed point sits
+        // at the target-plane distance, so the distance factor is exactly 1.
+        // baseUnits keeps the perspective-formula value so the callers'
+        // distance arithmetic stays consistent.
+        const auto projectionPlaneHalfHeightOrtho =
+            static_cast<float>(_zNear * qTan(qDegreesToRadians(state.fieldOfView)));
+        const auto projectionPlaneHalfWidthOrtho =
+            static_cast<float>(projectionPlaneHalfHeightOrtho * (static_cast<float>(viewportWidth) / static_cast<float>(viewportHeight)));
+        const auto mPerspectiveProjectionOrtho = glm::frustum(
+            -projectionPlaneHalfWidthOrtho, projectionPlaneHalfWidthOrtho,
+            -projectionPlaneHalfHeightOrtho, projectionPlaneHalfHeightOrtho,
+            _zNear, 1000.0f);
+        baseUnits = static_cast<double>(TileSize3D)
+            * 0.5 * mPerspectiveProjectionOrtho[0][0] * state.viewport.width()
+            / ((1.0f + state.visualZoomShift) * tileSize);
+        sinAngleToPlane = 1.0f;
+        return 1.0;
+    }
     const auto glmViewport = glm::vec4(
         state.viewport.left(),
         state.windowSize.y - state.viewport.bottom(),
@@ -3052,6 +3176,14 @@ OsmAnd::ZoomLevel OsmAnd::AtlasMapRenderer_OpenGL::getSurfaceZoom(
     const MapRendererState& state, float& surfaceVisualZoom) const
 {
     if (state.fixedPixel.x < 0 || state.fixedPixel.y < 0)
+    {
+        surfaceVisualZoom = state.visualZoom;
+        return state.zoomLevel;
+    }
+
+    // Top-down ortho: elevated points project onto their own XY position —
+    // the surface under the fixed pixel is already framed correctly.
+    if (state.orthographicProjection && state.flatEarth)
     {
         surfaceVisualZoom = state.visualZoom;
         return state.zoomLevel;

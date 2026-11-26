@@ -154,6 +154,7 @@ namespace OsmAnd
         virtual bool setFlip(bool flip, bool forcedUpdate = false) = 0;
         virtual bool setFlatEarth(bool flatEarth, bool forcedUpdate = false) = 0;
         virtual bool setFieldOfView(const float fieldOfView, bool forcedUpdate = false) = 0;
+        virtual bool setOrthographicProjection(const bool enabled, bool forcedUpdate = false) = 0;
         virtual bool setVisibleDistance(const float visibleDistance, bool forcedUpdate = false) = 0;
         virtual bool setDetailedDistance(const float detailedDistance, bool forcedUpdate = false) = 0;
         virtual bool setSkyColor(const FColorRGB& color, bool forcedUpdate = false) = 0;

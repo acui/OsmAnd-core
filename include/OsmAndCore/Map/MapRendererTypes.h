@@ -552,7 +552,7 @@ namespace OsmAnd
         QString getMarkX(const Projection projection,
             const Format format, const PointD& coordinates, const int zone, const double gap) const;
         QString getMarkY(const Projection projection,
-            const const Format format, const PointD& coordinates, const int zone, const double gap) const;
+            const Format format, const PointD& coordinates, const int zone, const double gap) const;
         PointD getCurrentGaps(const PointI& target31, const ZoomLevel zoomLevel,
             PointD* refLons = nullptr, PointD* refLats = nullptr) const;
         double correctGap(const Projection projection, const double gap) const;
