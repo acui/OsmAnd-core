@@ -1252,6 +1252,12 @@ public abstract class MapRendererView extends FrameLayout {
         return _mapRenderer.setFieldOfView(fieldOfView);
     }
 
+    public final boolean setOrthographicProjection(boolean enabled) {
+        NativeCore.checkIfLoaded();
+
+        return _mapRenderer.setOrthographicProjection(enabled);
+    }
+
     public final boolean setVisibleDistance(float visibleDistance) {
         NativeCore.checkIfLoaded();
 
