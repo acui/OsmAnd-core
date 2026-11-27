@@ -1,3 +1,4 @@
+cmake_minimum_required(VERSION 3.13)
 project(OsmAndCore)
 
 # Bump this number each time a new source file is committed to repository, source file removed from repository or renamed: 200
@@ -48,6 +49,9 @@ elseif (CMAKE_TARGET_OS STREQUAL "macosx")
 		-DGL_SILENCE_DEPRECATION
 	)
 elseif (CMAKE_TARGET_OS STREQUAL "android")
+	set(target_specific_private_definitions ${target_specific_private_definitions}
+		-DOSMAND_TARGET_OS_android
+	)
 	find_library(dl_LIBRARY dl)
 	find_library(log_LIBRARY log)
 	find_library(c_LIBRARY c)

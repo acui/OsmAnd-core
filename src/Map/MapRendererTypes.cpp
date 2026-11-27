@@ -322,6 +322,7 @@ OsmAnd::GridConfiguration& OsmAnd::GridConfiguration::setProjectionConstants(
                 scaleFactor.x, parameters->constants1, parameters->constants2);
             break;
         default:
+            break;
     }
     return *this;
 }
