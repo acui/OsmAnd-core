@@ -2777,25 +2777,54 @@ bool OsmAnd::AtlasMapRenderer_OpenGL::getPositionFromScreenPoint(const InternalS
     const float height /* = 0.0f */) const
 {
     const auto camPos = glm::dvec3(internalState.worldCameraPosition);
-    const auto farInWorld = glm::unProject(
-        glm::dvec3(screenPoint.x, static_cast<double>(state.windowSize.y) - screenPoint.y, 1.0),
-        glm::dmat4(internalState.mCameraView),
-        glm::dmat4(internalState.mPerspectiveProjection),
-        glm::dvec4(internalState.glmViewport));
-    const auto rayD = glm::normalize(farInWorld - camPos);
+    // Ray setup differs by projection: a perspective camera emits rays from
+    // its origin through the un-projected far point; an orthographic camera
+    // emits parallel rays — the pixel's ray runs between that pixel's points
+    // on the near and far planes (unProject z=0 / z=1 with the ortho matrix
+    // that rendering uses, kept in mPerspectiveProjection in this mode).
+    // Constructing the perspective form against the ortho box skewed every
+    // ray by the pixel's lateral offset scaled by depth ratios, so the
+    // un-projected ground positions disagreed with the rendered scene and
+    // drifted as the elevation-aware zFar changed with heightmap loading.
+    glm::dvec3 rayOrigin = camPos;
+    glm::dvec3 rayD;
+    if (state.orthographicProjection && state.flatEarth)
+    {
+        const auto nearInWorld = glm::unProject(
+            glm::dvec3(screenPoint.x, static_cast<double>(state.windowSize.y) - screenPoint.y, 0.0),
+            glm::dmat4(internalState.mCameraView),
+            glm::dmat4(internalState.mPerspectiveProjection),
+            glm::dvec4(internalState.glmViewport));
+        const auto farInWorld = glm::unProject(
+            glm::dvec3(screenPoint.x, static_cast<double>(state.windowSize.y) - screenPoint.y, 1.0),
+            glm::dmat4(internalState.mCameraView),
+            glm::dmat4(internalState.mPerspectiveProjection),
+            glm::dvec4(internalState.glmViewport));
+        rayOrigin = nearInWorld;
+        rayD = glm::normalize(farInWorld - nearInWorld);
+    }
+    else
+    {
+        const auto farInWorld = glm::unProject(
+            glm::dvec3(screenPoint.x, static_cast<double>(state.windowSize.y) - screenPoint.y, 1.0),
+            glm::dmat4(internalState.mCameraView),
+            glm::dmat4(internalState.mPerspectiveProjection),
+            glm::dvec4(internalState.glmViewport));
+        rayD = glm::normalize(farInWorld - camPos);
+    }
 
     if (state.flatEarth)
     {
         const glm::dvec3 planeN(0.0, 1.0, 0.0);
         const glm::dvec3 planeO(0.0, static_cast<double>(height), 0.0);
         double length;
-        const auto intersects = Utilities_OpenGL_Common::rayIntersectPlane(planeN, planeO, rayD, camPos, length);
-        if (!intersects || !((length > 0.0 && internalState.worldCameraPosition.y > height)
-            || (length < 0.0 && internalState.worldCameraPosition.y < height))
+        const auto intersects = Utilities_OpenGL_Common::rayIntersectPlane(planeN, planeO, rayD, rayOrigin, length);
+        if (!intersects || !((length > 0.0 && rayOrigin.y > height)
+            || (length < 0.0 && rayOrigin.y < height))
             || (height == 0.0f && glm::dot(rayD, -planeN) < MIN_COS_SURFACE))
             return false;
 
-        const auto point = camPos + length * rayD;
+        const auto point = rayOrigin + length * rayD;
 
         PointD position = point.xz() / static_cast<double>(TileSize3D);
 
@@ -2837,25 +2866,46 @@ bool OsmAnd::AtlasMapRenderer_OpenGL::getPositionFromScreenPoint(const InternalS
     const float height /* = 0.0f */) const
 {
     const auto camPos = glm::dvec3(internalState.worldCameraPosition);
-    const auto farInWorld = glm::unProject(
-        glm::dvec3(screenPoint.x, static_cast<double>(state.windowSize.y) - screenPoint.y, 1.0),
-        glm::dmat4(internalState.mCameraView),
-        glm::dmat4(internalState.mPerspectiveProjection),
-        glm::dvec4(internalState.glmViewport));
-    const auto rayD = glm::normalize(farInWorld - camPos);
+    // Same projection-dependent ray setup as the location overload above.
+    glm::dvec3 rayOrigin = camPos;
+    glm::dvec3 rayD;
+    if (state.orthographicProjection && state.flatEarth)
+    {
+        const auto nearInWorld = glm::unProject(
+            glm::dvec3(screenPoint.x, static_cast<double>(state.windowSize.y) - screenPoint.y, 0.0),
+            glm::dmat4(internalState.mCameraView),
+            glm::dmat4(internalState.mPerspectiveProjection),
+            glm::dvec4(internalState.glmViewport));
+        const auto farInWorld = glm::unProject(
+            glm::dvec3(screenPoint.x, static_cast<double>(state.windowSize.y) - screenPoint.y, 1.0),
+            glm::dmat4(internalState.mCameraView),
+            glm::dmat4(internalState.mPerspectiveProjection),
+            glm::dvec4(internalState.glmViewport));
+        rayOrigin = nearInWorld;
+        rayD = glm::normalize(farInWorld - nearInWorld);
+    }
+    else
+    {
+        const auto farInWorld = glm::unProject(
+            glm::dvec3(screenPoint.x, static_cast<double>(state.windowSize.y) - screenPoint.y, 1.0),
+            glm::dmat4(internalState.mCameraView),
+            glm::dmat4(internalState.mPerspectiveProjection),
+            glm::dvec4(internalState.glmViewport));
+        rayD = glm::normalize(farInWorld - camPos);
+    }
 
     if (state.flatEarth)
     {
         const glm::dvec3 planeN(0.0, 1.0, 0.0);
         const glm::dvec3 planeO(0.0, static_cast<double>(height), 0.0);
         double length;
-        const auto intersects = Utilities_OpenGL_Common::rayIntersectPlane(planeN, planeO, rayD, camPos, length);
-        if (!intersects || !((length > 0.0 && internalState.worldCameraPosition.y > height)
-            || (length < 0.0 && internalState.worldCameraPosition.y < height))
+        const auto intersects = Utilities_OpenGL_Common::rayIntersectPlane(planeN, planeO, rayD, rayOrigin, length);
+        if (!intersects || !((length > 0.0 && rayOrigin.y > height)
+            || (length < 0.0 && rayOrigin.y < height))
             || (height == 0.0f && glm::dot(rayD, -planeN) < MIN_COS_SURFACE))
             return false;
 
-        position = camPos + length * rayD;
+        position = rayOrigin + length * rayD;
     }
     else
     {
