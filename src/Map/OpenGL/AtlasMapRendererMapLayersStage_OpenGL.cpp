@@ -317,6 +317,7 @@ bool OsmAnd::AtlasMapRendererMapLayersStage_OpenGL::initializeRasterLayers()
         1 /*param_vs_secondaryGridTileBot*/ +
         1 /*param_vs_tileCoordsOffset*/ +
         1 /*param_vs_elevation_scale*/ +
+        1 /*param_vs_displacementScale*/ +
         vsUniformsPerLayer /*param_vs_elevationLayer*/ +
         1 /*param_vs_elevationLayerTexelSize*/ +
         1 /*param_vs_elevationLayerDataPlace*/ +
@@ -526,6 +527,7 @@ bool OsmAnd::AtlasMapRendererMapLayersStage_OpenGL::initializeRasterLayersProgra
             "uniform vec3 param_vs_globeTileBRnv;                                                                               ""\n"
             "uniform vec2 param_vs_tileCoordsOffset;                                                                            ""\n"
             "uniform vec4 param_vs_elevation_scale;                                                                             ""\n"
+            "uniform float param_vs_displacementScale;                                                                          ""\n"                                                                             ""\n"
             "uniform highp sampler2D param_vs_elevation_dataSampler;                                                            ""\n"
             "                                                                                                                   ""\n"
             // Parameters: per-layer-in-tile data
@@ -798,8 +800,23 @@ bool OsmAnd::AtlasMapRendererMapLayersStage_OpenGL::initializeRasterLayersProgra
             "        elevationTexCoords.t -= param_vs_elevationLayerTexelSize.y;                                                ""\n"
             "        height[3][2] = interpolatedHeight(elevationTexCoords);                                                     ""\n"
             "                                                                                                                   ""\n"
-            "        float elevationScale = param_vs_elevation_scale.w * param_vs_elevation_scale.z;                            ""\n"
-            "        height *= elevationScale;                                                                                  ""\n"
+            //   The height array feeds BOTH the vertex displacement and the
+            //   slope gradients (hs*) that build the terrain-shading normals.
+            //   Scale it with dataScaleFactor only: the gradients (and thus
+            //   the sun-lit terrain shading) keep working on the true
+            //   heights, while the DISPLACEMENT gets its own independent
+            //   scale — zero flattens the mesh onto the exact datum plane
+            //   (the topo print: zero parallax against the printed grid)
+            //   without touching the shading.
+            "        float dataScale = param_vs_elevation_scale.w;                                                              ""\n"
+            "        height[0][0] *= dataScale; height[0][1] *= dataScale;                                                      ""\n"
+            "        height[0][2] *= dataScale; height[0][3] *= dataScale;                                                      ""\n"
+            "        height[1][0] *= dataScale; height[1][1] *= dataScale;                                                      ""\n"
+            "        height[1][2] *= dataScale; height[1][3] *= dataScale;                                                      ""\n"
+            "        height[2][0] *= dataScale; height[2][1] *= dataScale;                                                      ""\n"
+            "        height[2][2] *= dataScale; height[2][3] *= dataScale;                                                      ""\n"
+            "        height[3][0] *= dataScale; height[3][1] *= dataScale;                                                      ""\n"
+            "        height[3][2] *= dataScale; height[3][3] *= dataScale;                                                      ""\n"
             "                                                                                                                   ""\n"
             "        vec2 hsTL;                                                                                                 ""\n"
             "        vec2 hsTR;                                                                                                 ""\n"
@@ -873,7 +890,10 @@ bool OsmAnd::AtlasMapRendererMapLayersStage_OpenGL::initializeRasterLayersProgra
             "        elev = avgVerElev && (vertexIndex.y & 1) > 0 ? (averageHeight(height, 1, 0)                                ""\n"
             "            + averageHeight(height, 1, 2)) / 2.0 / v2f_metersPerUnit : elev;                                       ""\n"
             "        v2f_colorIntensity = noElev ? 0.0 : 1.0;                                                                   ""\n"
-            "        v.xyz += (noElev ? 0.0 : (bitLower ? elev - 0.25 : elev)) * baseNormal;                                    ""\n"
+            //   Displacement carries its own scale (displacementScale —
+            //   zero in the print's flattened mode); the normals above keep
+            //   the true-slope shading.
+            "        v.xyz += param_vs_displacementScale * (noElev ? 0.0 : (bitLower ? elev - 0.25 : elev)) * baseNormal;        ""\n"
             "    }                                                                                                              ""\n"
             "                                                                                                                   ""\n"
             "#if TEXTURE_LOD_SUPPORTED                                                                                          ""\n"
@@ -1762,6 +1782,10 @@ bool OsmAnd::AtlasMapRendererMapLayersStage_OpenGL::initializeRasterLayersProgra
         "param_vs_elevation_scale",
         GlslVariableType::Uniform);
     ok = ok && lookup->lookupLocation(
+        outRasterLayerTileProgram.vs.param.displacementScale,
+        "param_vs_displacementScale",
+        GlslVariableType::Uniform);
+    ok = ok && lookup->lookupLocation(
         outRasterLayerTileProgram.vs.param.elevation_dataSampler,
         "param_vs_elevation_dataSampler",
         GlslVariableType::Uniform);
@@ -2353,6 +2377,9 @@ bool OsmAnd::AtlasMapRendererMapLayersStage_OpenGL::renderRasterLayersBatch(
             (float)lowerMetersPerUnit,
             zScaleFactor,
             hasElevation ? dataScaleFactor : 0.0f);
+        GL_CHECK_RESULT;
+        glUniform1f(program.vs.param.displacementScale,
+            currentState.elevationConfiguration.displacementScaleFactor);
         GL_CHECK_RESULT;
         if (withHillshade)
         {
