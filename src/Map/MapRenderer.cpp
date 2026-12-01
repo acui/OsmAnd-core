@@ -629,8 +629,14 @@ bool OsmAnd::MapRenderer::prePrepareFrame()
     {
         QMutexLocker scopedLocker(&_requestedStateMutex);
 
+        // The re-anchoring is perspective parallax compensation: with a
+        // flattened mesh (displacementScaleFactor 0 — the topo print) the
+        // rendered terrain has no displacement, so compensating the camera
+        // for heights that are not drawn only moves the target away from
+        // what the scene shows.
         bool adjustTarget =
         _requestedState.fixedPixel.x >= 0 && _requestedState.fixedPixel.y >= 0
+            && _requestedState.elevationConfiguration.displacementScaleFactor != 0.0f
             && (!_targetIsElevated || _requestedState.fixedHeight == 0.0f)
             && _requestedState.elevationDataProvider && _requestedState.fixedLocation31 == _requestedState.target31
             && isLocationHeightAvailable(_requestedState, _requestedState.target31);
@@ -651,9 +657,15 @@ bool OsmAnd::MapRenderer::prePrepareFrame()
         // Update internal state, that is derived from requested state and configuration
         isNew = updateInternalState(*getInternalStateRef(), _requestedState, *currentConfiguration);
 
-        // Elevate and zoom out if camera is too close to the ground
+        // Elevate and zoom out if camera is too close to the ground.
+        // Same flattened-mesh exemption as the re-anchoring above: with
+        // displacementScaleFactor 0 there is no drawn elevation to make
+        // room for, and the zoom-out only traded against the print's
+        // target writes into a two-state oscillation.
         PointF zoomAndTilt;
-        if (isNew && !_ignoreTargetElevation && getExtraZoomAndTiltForRelief(_requestedState, zoomAndTilt))
+        if (isNew && !_ignoreTargetElevation
+            && _requestedState.elevationConfiguration.displacementScaleFactor != 0.0f
+            && getExtraZoomAndTiltForRelief(_requestedState, zoomAndTilt))
         {
             _requestedState.isChanged = true;
             const auto zoom = zoomAndTilt.x +
