@@ -51,8 +51,17 @@ android {
         main {
             manifest.srcFile "AndroidManifest.xml"
             java.srcDirs = ["./src", "./gen/java"]
-            jniLibs.srcDirs = ["./jniLibs/NDK", "./jniLibs/Qt", "./jniLibs/OsmAnd"]
+            jniLibs.srcDirs = ["./jniLibs/NDK", "./jniLibs/Qt"]
             assets.srcDirs = ["./assets", generatedOsmAndAssetsDir]
+        }
+        // The two variants bundle different core builds (Debug/Release);
+        // variant-scoped dirs keep simultaneous variant builds from
+        // overwriting each other's core in a shared location.
+        debug {
+            jniLibs.srcDirs = ["./jniLibs/OsmAnd/debug"]
+        }
+        release {
+            jniLibs.srcDirs = ["./jniLibs/OsmAnd/release"]
         }
     }
 
@@ -177,24 +186,35 @@ tasks.register('cleanupOsmAndSharedLibs', Delete) {
     delete "./jniLibs/OsmAnd"
 }
 
-tasks.register('copyOsmAndSharedLibs', Copy) {
-    description "Copy OsmAnd shared libraries"
+tasks.register('copyOsmAndSharedLibsDebug', Copy) {
+    description "Copy the Debug OsmAnd core"
     dependsOn cleanupOsmAndSharedLibs
 
-    // The release AAR bundles the Release core, the debug AAR the Debug one;
-    // the requested task names are the only variant signal available here.
-    def buildTypeName = gradle.startParameter.taskNames.join(" ").toLowerCase().contains("release")
-            ? "Release" : "Debug"
-
     from("../../../../binaries/android") {
-        include "clang-*/${buildTypeName}/libOsmAndCoreWithJNI.so"
+        include "clang-*/Debug/libOsmAndCoreWithJNI.so"
         eachFile { fileCopyDetails ->
             fileCopyDetails.path = fileCopyDetails.path.replaceAll(
                 /.*clang-(.*)\/(Debug|Release)\/(.*)/, '$1/$3')
         }
     }
 
-    into "./jniLibs/OsmAnd"
+    into "./jniLibs/OsmAnd/debug"
+    includeEmptyDirs = false
+}
+
+tasks.register('copyOsmAndSharedLibsRelease', Copy) {
+    description "Copy the Release OsmAnd core"
+    dependsOn cleanupOsmAndSharedLibs
+
+    from("../../../../binaries/android") {
+        include "clang-*/Release/libOsmAndCoreWithJNI.so"
+        eachFile { fileCopyDetails ->
+            fileCopyDetails.path = fileCopyDetails.path.replaceAll(
+                /.*clang-(.*)\/(Debug|Release)\/(.*)/, '$1/$3')
+        }
+    }
+
+    into "./jniLibs/OsmAnd/release"
     includeEmptyDirs = false
 }
 
@@ -327,7 +347,8 @@ android.libraryVariants.all { variant ->
         dependsOn copyOsmAndResources, indexOsmAndResources, packOsmAndResources
     }
     tasks.named("merge${variant.name.capitalize()}JniLibFolders").configure {
-        dependsOn copyNdkSharedLibs, copyQtSharedLibs, copyOsmAndSharedLibs
+        dependsOn copyNdkSharedLibs, copyQtSharedLibs,
+                "copyOsmAndSharedLibs${variant.name.capitalize()}"
     }
     tasks.named("extract${variant.name.capitalize()}Annotations").configure {
         dependsOn swigGenerateJava, copyQtJarLibs

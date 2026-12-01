@@ -2718,7 +2718,10 @@ bool OsmAnd::MapRenderer::setMapTargetOnly(MapRendererState& state,
     bool sameHeight = !isElevationNotDrawn(state) && state.fixedHeight != 0.0f &&
         state.fixedLocation31 == location31 && state.fixedZoomLevel == state.zoomLevel;
     auto height = sameHeight ? state.fixedHeight : getTargetHeight(state, location31);
-    if (height == 0.0f && heightInMeters != 0.0f)
+    // Same flattened-mesh exemption as getTargetHeight: an explicit
+    // heightInMeters must not resurrect the elevation camera placement
+    // on a flattened mesh either.
+    if (height == 0.0f && heightInMeters != 0.0f && !isElevationNotDrawn(state))
         height = getWorldElevationOfLocation(state, heightInMeters, location31);
     if (height == 0.0f && state.fixedLocation31 == location31)
     {
