@@ -527,7 +527,7 @@ bool OsmAnd::AtlasMapRendererMapLayersStage_OpenGL::initializeRasterLayersProgra
             "uniform vec3 param_vs_globeTileBRnv;                                                                               ""\n"
             "uniform vec2 param_vs_tileCoordsOffset;                                                                            ""\n"
             "uniform vec4 param_vs_elevation_scale;                                                                             ""\n"
-            "uniform float param_vs_displacementScale;                                                                          ""\n"                                                                             ""\n"
+            "uniform float param_vs_displacementScale;                                                                          ""\n"
             "uniform highp sampler2D param_vs_elevation_dataSampler;                                                            ""\n"
             "                                                                                                                   ""\n"
             // Parameters: per-layer-in-tile data
