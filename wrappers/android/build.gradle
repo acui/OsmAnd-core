@@ -181,10 +181,16 @@ tasks.register('copyOsmAndSharedLibs', Copy) {
     description "Copy OsmAnd shared libraries"
     dependsOn cleanupOsmAndSharedLibs
 
+    // The release AAR bundles the Release core, the debug AAR the Debug one;
+    // the requested task names are the only variant signal available here.
+    def buildTypeName = gradle.startParameter.taskNames.join(" ").toLowerCase().contains("release")
+            ? "Release" : "Debug"
+
     from("../../../../binaries/android") {
-        include "clang-*/Debug/libOsmAndCoreWithJNI.so"
+        include "clang-*/${buildTypeName}/libOsmAndCoreWithJNI.so"
         eachFile { fileCopyDetails ->
-            fileCopyDetails.path = fileCopyDetails.path.replaceAll(/.*clang-(.*)\/Debug\/(.*)/, '$1/$2')
+            fileCopyDetails.path = fileCopyDetails.path.replaceAll(
+                /.*clang-(.*)\/(Debug|Release)\/(.*)/, '$1/$3')
         }
     }
 
