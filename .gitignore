@@ -592,3 +592,6 @@ Icon
 Network Trash Folder
 Temporary Items
 .apdisk
+
+# consumer-provided libc++ override binaries (machine-local, see wrappers/android/build.gradle copyNdkSharedLibs)
+wrappers/android/overrides/libcxx/*/*.so
