@@ -39,6 +39,21 @@
 #   define OSMAND_VERIFY_PUBLISHED_MAP_SYMBOLS_INTEGRITY 0
 #endif // !defined(OSMAND_VERIFY_PUBLISHED_MAP_SYMBOLS_INTEGRITY)
 
+namespace
+{
+    // With a flattened terrain mesh (displacementScaleFactor 0 — the topo
+    // print) no elevation is drawn anywhere, yet the heightmap (needed for
+    // shading) stays bound. Every height-based camera computation must then
+    // see a zero-height world: compensating the camera for heights that
+    // render as flat ground displaces the view away from the requested
+    // target (observed as a two-state camera flip with ~3 km drift).
+    bool isElevationNotDrawn(const OsmAnd::MapRendererState& state)
+    {
+        return state.elevationConfiguration.displacementScaleFactor == 0.0f;
+    }
+}
+
+
 OsmAnd::MapRenderer::MapRenderer(
     GPUAPI* const gpuAPI_,
     const std::unique_ptr<const MapRendererConfiguration>& baseConfiguration_,
@@ -2543,7 +2558,8 @@ bool OsmAnd::MapRenderer::setMapTarget(const PointI& screenPoint_, const PointI&
     }
 
     const auto location31 = Utilities::normalizeCoordinates(location31_, ZoomLevel31);
-    bool sameHeight = _requestedState.fixedHeight != 0.0f && _requestedState.fixedLocation31 == location31 &&
+    bool sameHeight = !isElevationNotDrawn(_requestedState)
+        && _requestedState.fixedHeight != 0.0f && _requestedState.fixedLocation31 == location31 &&
         _requestedState.fixedZoomLevel == _requestedState.zoomLevel;
     auto height = sameHeight ? _requestedState.fixedHeight : getTargetHeight(_requestedState, location31);
     auto target31 = _requestedState.target31;
@@ -2640,7 +2656,7 @@ bool OsmAnd::MapRenderer::setMapTarget(MapRendererState& state,
     auto visualZoom = state.surfaceVisualZoom;
     if (state.fixedPixel.x >= 0 && state.fixedPixel.y >= 0)
     {
-        auto height = state.fixedHeight;
+        auto height = isElevationNotDrawn(state) ? 0.0f : state.fixedHeight;
         zoomLevel = state.fixedZoomLevel;
         if (height == 0.0f)
         {
@@ -2687,7 +2703,9 @@ bool OsmAnd::MapRenderer::setIgnoreTargetElevation(bool ignore)
 
 float OsmAnd::MapRenderer::getTargetHeight(const MapRendererState& state, const PointI& location31) const
 {
-    return _ignoreTargetElevation ? 0.0f : getHeightOfLocation(state, location31);
+    if (_ignoreTargetElevation || isElevationNotDrawn(state))
+        return 0.0f;
+    return getHeightOfLocation(state, location31);
 }
 
 bool OsmAnd::MapRenderer::setMapTargetOnly(MapRendererState& state,
@@ -2697,8 +2715,8 @@ bool OsmAnd::MapRenderer::setMapTargetOnly(MapRendererState& state,
     if (state.fixedPixel.x < 0 || state.fixedPixel.y < 0)
         return false;
 
-    bool sameHeight = state.fixedHeight != 0.0f && state.fixedLocation31 == location31 &&
-        state.fixedZoomLevel == state.zoomLevel;
+    bool sameHeight = !isElevationNotDrawn(state) && state.fixedHeight != 0.0f &&
+        state.fixedLocation31 == location31 && state.fixedZoomLevel == state.zoomLevel;
     auto height = sameHeight ? state.fixedHeight : getTargetHeight(state, location31);
     if (height == 0.0f && heightInMeters != 0.0f)
         height = getWorldElevationOfLocation(state, heightInMeters, location31);
@@ -2899,7 +2917,8 @@ bool OsmAnd::MapRenderer::resetMapTarget()
     QMutexLocker scopedLocker(&_requestedStateMutex);
 
     _requestedState.fixedLocation31 = location31;
-    _requestedState.fixedHeight = found ? getWorldElevationOfLocation(_requestedState, height, location31) : 0.0f;
+    _requestedState.fixedHeight = found && !isElevationNotDrawn(_requestedState)
+        ? getWorldElevationOfLocation(_requestedState, height, location31) : 0.0f;
     _requestedState.fixedZoomLevel = _requestedState.zoomLevel;
     _requestedState.surfaceZoomLevel = getSurfaceZoom(_requestedState, _requestedState.surfaceVisualZoom);
     _requestedState.surfaceZoomLevelToBe = _requestedState.surfaceZoomLevel;
@@ -2929,7 +2948,8 @@ bool OsmAnd::MapRenderer::resetMapTargetPixelCoordinates(const PointI& screenPoi
 
     _requestedState.fixedPixel = screenPoint_;
     _requestedState.fixedLocation31 = location31;
-    _requestedState.fixedHeight = found ? getWorldElevationOfLocation(_requestedState, height, location31) : 0.0f;
+    _requestedState.fixedHeight = found && !isElevationNotDrawn(_requestedState)
+        ? getWorldElevationOfLocation(_requestedState, height, location31) : 0.0f;
     _requestedState.fixedZoomLevel = _requestedState.zoomLevel;
     _requestedState.surfaceZoomLevel = getSurfaceZoom(_requestedState, _requestedState.surfaceVisualZoom);
     _requestedState.surfaceZoomLevelToBe = _requestedState.surfaceZoomLevel;
@@ -3176,9 +3196,10 @@ bool OsmAnd::MapRenderer::setSecondaryTarget(const PointI& screenPoint_, const P
     }
 
     const auto location31 = Utilities::normalizeCoordinates(location31_, ZoomLevel31);
-    bool sameHeight = _requestedState.aimHeight != 0.0f && _requestedState.aimLocation31 == location31 &&
-        _requestedState.aimZoomLevel == _requestedState.zoomLevel;
-    auto height = sameHeight ? _requestedState.aimHeight : getHeightOfLocation(_requestedState, location31);
+    bool sameHeight = !isElevationNotDrawn(_requestedState) && _requestedState.aimHeight != 0.0f &&
+        _requestedState.aimLocation31 == location31 && _requestedState.aimZoomLevel == _requestedState.zoomLevel;
+    auto height = sameHeight ? _requestedState.aimHeight
+        : (isElevationNotDrawn(_requestedState) ? 0.0f : getHeightOfLocation(_requestedState, location31));
 
     bool update = forcedUpdate
         || _requestedState.aimPixel != screenPoint_
