@@ -70,6 +70,7 @@ OsmAnd::MapRenderer::MapRenderer(
     , _symbolsLoading(false)
 	, _targetIsElevated(false)
 	, _ignoreTargetElevation(false)
+	, _idleCallbackInFrame(0)
     , _gpuWorkerThreadId(nullptr)
     , _gpuWorkerThreadIsAlive(false)
     , _gpuWorkerIsSuspended(0)
@@ -805,6 +806,11 @@ bool OsmAnd::MapRenderer::renderFrame(IMapRenderer_Metrics::Metric_renderFrame* 
     if (!ok && _isRenderingInitialized)
         invalidateFrame();
 
+    // Frame boundary: the work queues and the resources manager reflect the
+    // just-rendered state — the right place to detect idle transitions for
+    // the offscreen-completion callback (fires only on true/false flips).
+    notifyIdleStateTransitionIfNeeded();
+
     return ok;
 }
 
@@ -1013,6 +1019,73 @@ bool OsmAnd::MapRenderer::isIdle() const
 QString OsmAnd::MapRenderer::getGpuMemoryStats() const
 {
     return gpuAPI->getMemoryStats();
+}
+
+OsmAnd::IMapRenderer::ProgressSnapshot OsmAnd::MapRenderer::getProgressSnapshot() const
+{
+    ProgressSnapshot snapshot;
+
+    const auto resourceCounts = _resources->countResourcesByState();
+    snapshot.totalResources = resourceCounts.total;
+    snapshot.uploadedResources = resourceCounts.uploaded;
+    snapshot.unavailableResources = resourceCounts.unavailable;
+    snapshot.pendingResources = resourceCounts.pending;
+    snapshot.pendingRequestTasks = _resources->_resourcesRequestTasksCounter.loadAcquire();
+    snapshot.dispatcherQueueSize = _renderThreadDispatcher.queueSize();
+    snapshot.frameId = _frameInvalidatesCounter.loadAcquire();
+    snapshot.idle = isIdle();
+
+    return snapshot;
+}
+
+void OsmAnd::MapRenderer::setIdleStateChangedCallback(const IdleStateChangedCallback& callback)
+{
+    // Compute the baseline before taking any lock: isIdle() walks the whole
+    // resources manager under its read lock, and holding the state mutex
+    // during that would stall every state setter for the duration.
+    const bool idleNow = isIdle();
+    QMutexLocker scopedLocker(&_idleCallbackMutex);
+    _idleStateChangedCallback = callback;
+    // Re-baseline: the next transition is reported relative to the state
+    // observed at registration, so a listener that registers while the
+    // renderer is already idle does not immediately fire a stale "finished".
+    _lastIdleState.storeRelease(idleNow ? 1 : 0);
+}
+
+void OsmAnd::MapRenderer::clearIdleStateChangedCallback()
+{
+    QMutexLocker scopedLocker(&_idleCallbackMutex);
+    _idleStateChangedCallback = IdleStateChangedCallback();
+}
+
+void OsmAnd::MapRenderer::notifyIdleStateTransitionIfNeeded()
+{
+    // Copy the callable under the lock and invoke the copy outside: a
+    // concurrent registration/clear destroys the previous callable, and the
+    // render thread must never read or call a torn std::function.
+    _idleCallbackMutex.lock();
+    if (!_idleStateChangedCallback)
+    {
+        _idleCallbackMutex.unlock();
+        return;
+    }
+    const IdleStateChangedCallback callback = _idleStateChangedCallback;
+    _idleCallbackMutex.unlock();
+
+    // Only the render thread reports transitions: isIdle() reads the
+    // resources manager and the work queues, which is meaningful exactly at
+    // the frame boundary where this is called.
+    if (!_idleCallbackInFrame.testAndSetOrdered(0, 1))
+        return;
+
+    const bool idleNow = isIdle();
+    _idleCallbackInFrame.storeRelease(0);
+
+    const bool previous = _lastIdleState.fetchAndStoreOrdered(idleNow ? 1 : 0) != 0;
+    if (idleNow != previous)
+    {
+        callback(idleNow);
+    }
 }
 
 QString OsmAnd::MapRenderer::getNotIdleReason() const
