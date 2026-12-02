@@ -1045,13 +1045,18 @@ public abstract class MapRendererView extends FrameLayout {
      * ("37 tiles left") and verify a completed render instead of guessing
      * from frame-id quietness.
      */
+    /**
+     * @return the current progress snapshot, or {@code null} when this view
+     *         has no renderer of its own (handed over / released) — callers
+     *         must treat null as "no render in progress here".
+     */
     public final IMapRenderer.ProgressSnapshot getProgressSnapshot() {
         NativeCore.checkIfLoaded();
 
         IMapRenderer renderer;
         synchronized (this) {
             if (isHandedOver || _mapRenderer == null) {
-                return new IMapRenderer.ProgressSnapshot();
+                return null;
             }
             renderer = _mapRenderer;
         }

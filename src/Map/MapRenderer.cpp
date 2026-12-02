@@ -96,6 +96,10 @@ OsmAnd::MapRenderer::MapRenderer(
 
 OsmAnd::MapRenderer::~MapRenderer()
 {
+    // Drop the idle-transition callback first: it binds a raw pointer to
+    // the registrant's director, which may already be gone (e.g. a view
+    // destroyed mid-print). A dangling call here would be use-after-free.
+    clearIdleStateChangedCallback();
     if (_isRenderingInitialized)
     {
         LogPrintf(LogSeverityLevel::Error, "MapRenderer is destroyed before releaseRendering() was called");
@@ -841,6 +845,10 @@ bool OsmAnd::MapRenderer::releaseRendering(bool gpuContextLost)
 {
     if (!gpuContextLost)
         assert(_renderThreadId == QThread::currentThreadId());
+
+    // The rendering lifecycle is over: a callback registered by a previous
+    // consumer must not observe (or fire into) a reused renderer.
+    clearIdleStateChangedCallback();
 
     QMutexLocker scopedLocker(&_initializationLock);
 
