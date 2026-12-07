@@ -5,11 +5,8 @@ local NDK_PLATFORM = [ os.environ ANDROID_NDK_PLATFORM ] ;
 local TOOLCHAIN_VERSION = [ os.environ ANDROID_NDK_TOOLCHAIN_VERSION ] ;
 # --------------------------------------------------------------------
 
-# Replace the default clang toolset (empty version field): b2's plain
-# toolset=clang must resolve to the NDK cross-compiler, not the host
-# clang (host-built objects carry the wrong e_machine and the core
-# link rejects them).
-using clang : :
+using clang : android
+:
 $(NDK)/toolchains/llvm/prebuilt/$(NDK_HOST)/bin/aarch64-linux-android$(NDK_PLATFORM)-clang++
 :
 <archiver>$(NDK)/toolchains/llvm/prebuilt/$(NDK_HOST)/bin/llvm-ar

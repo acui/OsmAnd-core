@@ -54,15 +54,6 @@ android {
             jniLibs.srcDirs = ["./jniLibs/NDK", "./jniLibs/Qt"]
             assets.srcDirs = ["./assets", generatedOsmAndAssetsDir]
         }
-        // The two variants bundle different core builds (Debug/Release);
-        // variant-scoped dirs keep simultaneous variant builds from
-        // overwriting each other's core in a shared location.
-        debug {
-            jniLibs.srcDirs = ["./jniLibs/OsmAnd/debug"]
-        }
-        release {
-            jniLibs.srcDirs = ["./jniLibs/OsmAnd/release"]
-        }
     }
 
     aaptOptions {
@@ -130,26 +121,21 @@ tasks.register('copyNdkSharedLibs', Copy) {
 
     def sysrootLibs = "${ndkRoot}/toolchains/llvm/prebuilt/${hostTag}/sysroot/usr/lib"
 
-    // libc++_shared.so override: consumers of this AAR may ship their own
-    // JNI libs (e.g. the legacy libosmand.so) built against a newer NDK
-    // whose libc++ carries additional symbols; this core links c++_static
-    // and does not use libc++_shared itself, so a consumer-provided copy
-    // takes precedence when present.
-    def libcxxOverrideDir = file("overrides/libcxx")
-
-    ["arm64-v8a": "aarch64-linux-android",
-     "armeabi-v7a": "arm-linux-androideabi",
-     "x86_64": "x86_64-linux-android",
-     "x86": "i686-linux-android"].each { abi, triple ->
-        def override = file("${libcxxOverrideDir}/${abi}/libc++_shared.so")
-        if (override.exists()) {
-            from(override) { into abi }
-        } else {
-            from("${sysrootLibs}/${triple}") {
-                include "libc++_shared.so"
-                into abi
-            }
-        }
+    from("${sysrootLibs}/aarch64-linux-android") {
+        include "libc++_shared.so"
+        into "arm64-v8a"
+    }
+    from("${sysrootLibs}/arm-linux-androideabi") {
+        include "libc++_shared.so"
+        into "armeabi-v7a"
+    }
+    from("${sysrootLibs}/x86_64-linux-android") {
+        include "libc++_shared.so"
+        into "x86_64"
+    }
+    from("${sysrootLibs}/i686-linux-android") {
+        include "libc++_shared.so"
+        into "x86"
     }
 
     into "./jniLibs/NDK"
@@ -176,45 +162,6 @@ tasks.register('copyQtSharedLibs', Copy) {
     }
 
     into "./jniLibs/Qt"
-    includeEmptyDirs = false
-}
-
-// OsmAnd JNI shared libraries tasks (merged into the root AAR so that a
-// single local OsmAndCore_android AAR is self-contained)
-tasks.register('cleanupOsmAndSharedLibs', Delete) {
-    description "Clean-up OsmAnd shared libraries"
-    delete "./jniLibs/OsmAnd"
-}
-
-tasks.register('copyOsmAndSharedLibsDebug', Copy) {
-    description "Copy the Debug OsmAnd core"
-    dependsOn cleanupOsmAndSharedLibs
-
-    from("../../../../binaries/android") {
-        include "clang-*/Debug/libOsmAndCoreWithJNI.so"
-        eachFile { fileCopyDetails ->
-            fileCopyDetails.path = fileCopyDetails.path.replaceAll(
-                /.*clang-(.*)\/(Debug|Release)\/(.*)/, '$1/$3')
-        }
-    }
-
-    into "./jniLibs/OsmAnd/debug"
-    includeEmptyDirs = false
-}
-
-tasks.register('copyOsmAndSharedLibsRelease', Copy) {
-    description "Copy the Release OsmAnd core"
-    dependsOn cleanupOsmAndSharedLibs
-
-    from("../../../../binaries/android") {
-        include "clang-*/Release/libOsmAndCoreWithJNI.so"
-        eachFile { fileCopyDetails ->
-            fileCopyDetails.path = fileCopyDetails.path.replaceAll(
-                /.*clang-(.*)\/(Debug|Release)\/(.*)/, '$1/$3')
-        }
-    }
-
-    into "./jniLibs/OsmAnd/release"
     includeEmptyDirs = false
 }
 
@@ -347,8 +294,7 @@ android.libraryVariants.all { variant ->
         dependsOn copyOsmAndResources, indexOsmAndResources, packOsmAndResources
     }
     tasks.named("merge${variant.name.capitalize()}JniLibFolders").configure {
-        dependsOn copyNdkSharedLibs, copyQtSharedLibs,
-                "copyOsmAndSharedLibs${variant.name.capitalize()}"
+        dependsOn copyNdkSharedLibs, copyQtSharedLibs
     }
     tasks.named("extract${variant.name.capitalize()}Annotations").configure {
         dependsOn swigGenerateJava, copyQtJarLibs

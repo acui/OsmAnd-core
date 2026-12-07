@@ -136,16 +136,6 @@ target_link_libraries(OsmAndCoreWithJNI
 		OsmAndCore_static
 		${target_specific_public_libraries}
 )
-# Release exports are consumed as-is (packed into the AAR/APK): strip the
-# debug sections (.debug_* ≈ 310 MB on arm64) while keeping the symbol
-# table for the crash backtraces llvm-strip preserves by default. Debug
-# builds are left untouched — their unstripped core is the point.
-if (CMAKE_BUILD_TYPE STREQUAL "Release" AND CMAKE_TARGET_OS STREQUAL "android" AND CMAKE_STRIP)
-	add_custom_command(TARGET OsmAndCoreWithJNI POST_BUILD
-		COMMAND ${CMAKE_STRIP} --strip-debug $<TARGET_FILE:OsmAndCoreWithJNI>
-		COMMENT "Stripping debug sections from OsmAndCoreWithJNI"
-	)
-endif()
 
 if (TARGET OsmAndCore_static_standalone)
 	# OsmAndCore+JNI (standalone) library

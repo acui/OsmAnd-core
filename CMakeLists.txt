@@ -49,9 +49,6 @@ elseif (CMAKE_TARGET_OS STREQUAL "macosx")
 		-DGL_SILENCE_DEPRECATION
 	)
 elseif (CMAKE_TARGET_OS STREQUAL "android")
-	set(target_specific_private_definitions ${target_specific_private_definitions}
-		-DOSMAND_TARGET_OS_android
-	)
 	find_library(dl_LIBRARY dl)
 	find_library(log_LIBRARY log)
 	find_library(c_LIBRARY c)
